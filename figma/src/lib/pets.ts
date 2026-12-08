@@ -2,9 +2,14 @@ import { and, asc, count, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { getDb } from '../db/client'
 import { appointments, pets } from '../db/schema'
+import { imageKind } from './loja-produtos-texto'
 
-const sizeField = z.enum(['pequeno', 'medio', 'grande'], {
-  errorMap: () => ({ message: 'porte inválido. use pequeno, medio ou grande.' }),
+const sizeField = z.enum(['micro', 'pequeno', 'medio', 'grande', 'xg'], {
+  errorMap: () => ({ message: 'porte inválido. use micro, pequeno, medio, grande ou xg.' }),
+})
+
+const coatField = z.enum(['curta', 'media', 'longa'], {
+  errorMap: () => ({ message: 'pelagem inválida. use curta, media ou longa.' }),
 })
 
 function textField(emptyMessage: string) {
@@ -19,6 +24,7 @@ export const petSchema = z.object({
   species: textField('informe a espécie'),
   breed: textField('informe a raça'),
   size: sizeField,
+  coat: coatField.optional(),
 })
 
 export const petPatchSchema = petSchema.partial().refine((value) => Object.keys(value).length > 0, {
@@ -39,17 +45,30 @@ export type PublicPet = {
   name: string
   species: string
   breed: string
-  size: 'pequeno' | 'medio' | 'grande'
+  size: 'micro' | 'pequeno' | 'medio' | 'grande' | 'xg'
+  coat: 'curta' | 'media' | 'longa' | null
+  hasPhoto: boolean
   createdAt: Date
 }
 
-function toPublicPet(pet: typeof pets.$inferSelect): PublicPet {
+function toPublicPet(pet: {
+  id: string
+  name: string
+  species: string
+  breed: string
+  size: PublicPet['size']
+  coat: string | null
+  createdAt: Date
+  photoMime?: string | null
+}): PublicPet {
   return {
     id: pet.id,
     name: pet.name,
     species: pet.species,
     breed: pet.breed,
     size: pet.size,
+    coat: pet.coat === 'curta' || pet.coat === 'media' || pet.coat === 'longa' ? pet.coat : null,
+    hasPhoto: Boolean(pet.photoMime),
     createdAt: pet.createdAt,
   }
 }
@@ -109,7 +128,16 @@ export async function createPet(clientId: string, input: unknown) {
 
 export async function listPets(clientId: string) {
   const rows = await getDb()
-    .select()
+    .select({
+      id: pets.id,
+      name: pets.name,
+      species: pets.species,
+      breed: pets.breed,
+      size: pets.size,
+      coat: pets.coat,
+      createdAt: pets.createdAt,
+      photoMime: pets.photoMime,
+    })
     .from(pets)
     .where(eq(pets.clientId, clientId))
     .orderBy(asc(pets.createdAt), asc(pets.name))
@@ -130,6 +158,37 @@ export async function updatePet(clientId: string, petId: string, input: unknown)
     .set(parsed.data)
     .where(and(eq(pets.id, petId), eq(pets.clientId, clientId)))
     .returning()
+  const pet = updated[0]
+  if (!pet) throw new PetError('pet não encontrado', 404)
+  return toPublicPet(pet)
+}
+
+export async function readPetPhoto(clientId: string, petId: string) {
+  const pet = await ownedPet(clientId, petId)
+  if (!pet.photoMime || !pet.photoBytes) return null
+  return { mime: pet.photoMime, bytes: pet.photoBytes }
+}
+
+export async function savePetPhoto(clientId: string, petId: string, file: File) {
+  await ownedPet(clientId, petId)
+  if (file.size <= 0 || file.size > 3 * 1024 * 1024) throw new PetError('a foto pode ter até 3 MB', 400)
+  const bytes = Buffer.from(await file.arrayBuffer())
+  const mime = imageKind(bytes)
+  if (!mime) throw new PetError('envie foto JPG, PNG ou WebP', 400)
+  const updated = await getDb()
+    .update(pets)
+    .set({ photoMime: mime, photoBytes: bytes })
+    .where(and(eq(pets.id, petId), eq(pets.clientId, clientId)))
+    .returning({
+      id: pets.id,
+      name: pets.name,
+      species: pets.species,
+      breed: pets.breed,
+      size: pets.size,
+      coat: pets.coat,
+      createdAt: pets.createdAt,
+      photoMime: pets.photoMime,
+    })
   const pet = updated[0]
   if (!pet) throw new PetError('pet não encontrado', 404)
   return toPublicPet(pet)

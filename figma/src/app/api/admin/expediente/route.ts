@@ -1,11 +1,11 @@
 import { requireAdmin } from '@/lib/auth'
-import { getOpeningHours, replaceOpeningHours } from '@/lib/admin'
+import { getExpedientes, replaceExpedientes } from '@/lib/admin'
 import { jsonError, originAllowed, runJson } from '@/lib/http'
 
 export async function GET(request: Request) {
   const auth = await requireAdmin(request)
   if (!auth.ok) return auth.response
-  return runJson(async () => ({ body: { shifts: await getOpeningHours() } }), 'expediente falhou')
+  return runJson(async () => ({ body: { expedientes: await getExpedientes() } }), 'expediente falhou')
 }
 
 export async function PUT(request: Request) {
@@ -18,5 +18,5 @@ export async function PUT(request: Request) {
   } catch {
     return jsonError(400, 'envie os dados em JSON')
   }
-  return runJson(async () => ({ body: { shifts: await replaceOpeningHours(body) } }), 'expediente falhou')
+  return runJson(async () => ({ body: { expedientes: await replaceExpedientes(body) } }), 'expediente falhou')
 }

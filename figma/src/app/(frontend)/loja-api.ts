@@ -1,9 +1,10 @@
 export async function lojaApi<T>(path: string, init?: RequestInit): Promise<T> {
+  const form = typeof FormData !== 'undefined' && init?.body instanceof FormData
   const response = await fetch(path, {
     ...init,
     credentials: 'same-origin',
     headers: {
-      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.body && !form ? { 'Content-Type': 'application/json' } : {}),
       ...init?.headers,
     },
   })

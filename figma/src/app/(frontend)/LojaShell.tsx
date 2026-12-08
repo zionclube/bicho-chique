@@ -1,25 +1,11 @@
 import type { ReactNode } from 'react'
+import type { AdminPage } from './AdminNav'
+import { SiteHeader } from './SiteHeader'
 
-export function LojaShell({ children }: { children: ReactNode }) {
+export function LojaShell({ children, current }: { children: ReactNode; current: AdminPage }) {
   return (
     <div className="min-h-screen bg-[#f7f5ef] text-[#24362f]">
-      <header className="topbar">
-        <a className="brand" href="/">
-          <img
-            className="brand-logo"
-            src="/assets/bicho-chique-logo.png"
-            alt="Bicho Chique Estética Animal"
-          />
-        </a>
-        <div className="header-actions">
-          <a className="reservation-access" href="/conta">
-            Minha conta
-          </a>
-          <a className="reservation-access" href="/painel">
-            Administração
-          </a>
-        </div>
-      </header>
+      <SiteHeader adminCurrent={current} />
       <main className="account-page">{children}</main>
     </div>
   )

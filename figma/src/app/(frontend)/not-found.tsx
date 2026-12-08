@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { SiteHeader } from './SiteHeader'
 
 /**
  * Custom not-found page for the frontend.
@@ -8,14 +9,18 @@ import Link from 'next/link'
  */
 export default function NotFound() {
   return (
-    <main className="mx-auto flex min-h-[50vh] max-w-2xl flex-col items-center justify-center px-8 py-16 text-center">
-      <h1 className="text-3xl font-semibold tracking-tight">Page Not Found</h1>
-      <p className="mt-4 text-zinc-600">
-        The page you&apos;re looking for doesn&apos;t exist or has been moved.
-      </p>
-      <Link className="mt-6 font-medium text-blue-600 underline-offset-4 hover:underline" href="/">
-        &larr; Back to Home
-      </Link>
+    <>
+      <SiteHeader />
+      <main className="account-page">
+      <section className="account-card">
+        <p className="eyebrow">Bicho Chique</p>
+        <h1>Página não encontrada</h1>
+        <p>Este endereço não existe.</p>
+        <Link className="primary-button" href="/">
+          Voltar ao início
+        </Link>
+      </section>
     </main>
+    </>
   )
 }

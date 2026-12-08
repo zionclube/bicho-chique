@@ -8,3 +8,5 @@ next-env.d.ts
 *.log
 dist
 .DS_Store
+*.tsbuildinfo
+copia-antes-mobile-*/

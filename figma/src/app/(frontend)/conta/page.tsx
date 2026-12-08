@@ -1,8 +1,12 @@
 'use client'
 
 import { FormEvent, useEffect, useState } from 'react'
+import { ServiceQuote } from '../CatalogView'
+import { NoticeDialog } from '../NoticeDialog'
+import { ShopWhen } from '../ShopWhen'
 import { LojaShell } from '../LojaShell'
 import { formatShop, lojaApi, shopInstant } from '../loja-api'
+import { formatBrl, isPelagem, isPorte, type Pelagem } from '@/lib/catalogo'
 
 type User = {
   id: string
@@ -18,7 +22,8 @@ type Pet = {
   name: string
   species: string
   breed: string
-  size: 'pequeno' | 'medio' | 'grande'
+  size: 'micro' | 'pequeno' | 'medio' | 'grande' | 'xg'
+  coat: 'curta' | 'media' | 'longa' | null
 }
 
 type Service = { id: string; name: string; durationMinutes: number }
@@ -31,6 +36,8 @@ type Appointment = {
   canCancel: boolean
   pet: { name: string }
   service: { name: string }
+  priceCents: number | null
+  priceDetail: string | null
 }
 
 export default function ContaPage() {
@@ -38,9 +45,13 @@ export default function ContaPage() {
   const [ready, setReady] = useState(false)
   const [mode, setMode] = useState<'entrar' | 'cadastrar'>('entrar')
   const [error, setError] = useState('')
+  const [bookNotice, setBookNotice] = useState('')
   const [pets, setPets] = useState<Pet[]>([])
   const [services, setServices] = useState<Service[]>([])
   const [appointments, setAppointments] = useState<Appointment[]>([])
+  const [bookPetId, setBookPetId] = useState('')
+  const [bookCoat, setBookCoat] = useState<Pelagem | null>(null)
+  const [bookedKeys, setBookedKeys] = useState<string[]>([])
 
   async function loadSession() {
     try {
@@ -113,6 +124,7 @@ export default function ContaPage() {
           species: String(data.get('species') ?? ''),
           breed: String(data.get('breed') ?? ''),
           size: String(data.get('size') ?? ''),
+          coat: String(data.get('coat') ?? ''),
         }),
       })
       form.reset()
@@ -124,20 +136,21 @@ export default function ContaPage() {
 
   async function onBook(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setError('')
+    setBookNotice('')
     const form = new FormData(event.currentTarget)
     try {
       await lojaApi('/api/agendamentos', {
         method: 'POST',
         body: JSON.stringify({
-          petId: String(form.get('petId') ?? ''),
-          serviceId: String(form.get('serviceId') ?? ''),
+          petId: bookPetId,
+          serviceKeys: bookedKeys,
+          coat: bookCoat ?? undefined,
           startsAt: shopInstant(String(form.get('startsAt') ?? '')),
         }),
       })
       if (user) await loadShop(user)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'não foi possível agendar')
+      setBookNotice(reason instanceof Error ? reason.message : 'Não foi possível marcar o horário.')
     }
   }
 
@@ -159,7 +172,7 @@ export default function ContaPage() {
   }
 
   return (
-    <LojaShell>
+    <LojaShell current="conta">
       {!ready ? <p className="account-muted">Carregando…</p> : null}
       {ready && !user ? (
         <section className="account-card">
@@ -259,9 +272,19 @@ export default function ContaPage() {
               <label>
                 Porte
                 <select name="size" required defaultValue="pequeno">
+                  <option value="micro">micro</option>
                   <option value="pequeno">pequeno</option>
-                  <option value="medio">medio</option>
+                  <option value="medio">médio</option>
                   <option value="grande">grande</option>
+                  <option value="xg">XG</option>
+                </select>
+              </label>
+              <label>
+                Pelagem
+                <select name="coat" required defaultValue="curta">
+                  <option value="curta">curta</option>
+                  <option value="media">média</option>
+                  <option value="longa">longa</option>
                 </select>
               </label>
               <div className="account-actions">
@@ -278,7 +301,17 @@ export default function ContaPage() {
             <form className="account-grid" onSubmit={onBook}>
               <label>
                 Pet
-                <select name="petId" required defaultValue="">
+                <select
+                  name="petId"
+                  required
+                  value={bookPetId}
+                  onChange={(event) => {
+                    const id = event.target.value
+                    setBookPetId(id)
+                    const pet = pets.find((item) => item.id === id)
+                    setBookCoat(pet?.coat && isPelagem(pet.coat) ? pet.coat : null)
+                  }}
+                >
                   <option value="" disabled>
                     escolha
                   </option>
@@ -289,23 +322,20 @@ export default function ContaPage() {
                   ))}
                 </select>
               </label>
-              <label>
-                Serviço
-                <select name="serviceId" required defaultValue="">
-                  <option value="" disabled>
-                    escolha
-                  </option>
-                  {services.map((service) => (
-                    <option value={service.id} key={service.id}>
-                      {service.name} · {service.durationMinutes} min
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Horário da loja
-                <input name="startsAt" type="datetime-local" required />
-              </label>
+              {pets.find((pet) => pet.id === bookPetId && isPorte(pet.size)) ? (
+                <ServiceQuote
+                  porte={pets.find((pet) => pet.id === bookPetId)!.size as 'micro' | 'pequeno' | 'medio' | 'grande' | 'xg'}
+                  coat={bookCoat}
+                  selected={bookedKeys}
+                  onCoat={setBookCoat}
+                  onToggle={(key) =>
+                    setBookedKeys((current) =>
+                      current.includes(key) ? current.filter((item) => item !== key) : [...current, key],
+                    )
+                  }
+                />
+              ) : null}
+              <ShopWhen />
               <div className="account-actions">
                 <button className="primary-button" type="submit">
                   Agendar
@@ -320,7 +350,8 @@ export default function ContaPage() {
             {appointments.map((item) => (
               <div className="account-row" key={item.id}>
                 <p>
-                  {formatShop(item.startsAt)} · {item.pet.name} · {item.service.name} · {item.status}
+                  {formatShop(item.startsAt)} · {item.pet.name} · {item.priceDetail || item.service.name}
+                  {item.priceCents != null ? ` · ${formatBrl(item.priceCents)}` : ''} · {item.status}
                 </p>
                 {item.canCancel ? (
                   <button className="secondary-button" type="button" onClick={() => void cancel(item.id)}>
@@ -333,6 +364,9 @@ export default function ContaPage() {
         </>
       ) : null}
       {error ? <p className="account-error">{error}</p> : null}
+      {bookNotice ? (
+        <NoticeDialog title="Não foi possível marcar" message={bookNotice} onClose={() => setBookNotice('')} />
+      ) : null}
     </LojaShell>
   )
 }

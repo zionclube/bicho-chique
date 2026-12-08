@@ -1,12 +1,14 @@
 'use client'
 
 import { FormEvent, useEffect, useState, type ReactNode } from 'react'
-import { formatShop, lojaApi, shopInstant, todayInShop } from './loja-api'
-
-const lunaPhoto =
-  'https://images.unsplash.com/photo-1678153184494-1f6fc14a673d?crop=entropy&cs=tinysrgb&fit=crop&fm=jpg&q=85&w=900'
-const carePhoto =
-  'https://images.unsplash.com/photo-1733964659477-35534815c626?crop=entropy&cs=tinysrgb&fit=crop&fm=jpg&q=85&w=1000'
+import { CatalogView, ServiceQuote } from './CatalogView'
+import { ShopCalendar } from './ShopCalendar'
+import { NoticeDialog } from './NoticeDialog'
+import { ShopWhen } from './ShopWhen'
+import { formatBrl, isPelagem, isPorte, type Pelagem } from '@/lib/catalogo'
+import { formatShop, lojaApi, shopInstant } from './loja-api'
+import { DayAgenda } from './DayAgenda'
+import { SiteHeader } from './SiteHeader'
 
 type IconName =
   | 'calendar'
@@ -136,7 +138,7 @@ function Icon({
   )
 }
 
-type Tab = 'inicio' | 'agenda' | 'pets' | 'conta'
+type Tab = 'inicio' | 'valores' | 'agenda' | 'pets' | 'conta'
 
 type User = {
   id: string
@@ -152,7 +154,9 @@ type Pet = {
   name: string
   species: string
   breed: string
-  size: 'pequeno' | 'medio' | 'grande'
+  size: 'micro' | 'pequeno' | 'medio' | 'grande' | 'xg'
+  coat: 'curta' | 'media' | 'longa' | null
+  hasPhoto: boolean
 }
 
 type Service = { id: string; name: string; durationMinutes: number }
@@ -163,8 +167,10 @@ type Appointment = {
   endsAt: string
   status: 'marcado' | 'confirmado' | 'cancelado'
   canCancel: boolean
-  pet: { name: string }
+  pet: { id: string; name: string }
   service: { name: string; durationMinutes: number }
+  priceCents: number | null
+  priceDetail: string | null
 }
 
 function shopDayLabel(value: Date = new Date()) {
@@ -175,17 +181,6 @@ function shopDayLabel(value: Date = new Date()) {
     month: 'long',
   }).format(value)
   return label.charAt(0).toUpperCase() + label.slice(1)
-}
-
-function nextCare(items: Appointment[]) {
-  const now = Date.now()
-  return items
-    .filter(
-      (item) =>
-        (item.status === 'marcado' || item.status === 'confirmado') &&
-        new Date(item.startsAt).getTime() >= now,
-    )
-    .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime())[0]
 }
 
 export default function App() {
@@ -200,6 +195,7 @@ export default function App() {
   const [pets, setPets] = useState<Pet[]>([])
   const [services, setServices] = useState<Service[]>([])
   const [appointments, setAppointments] = useState<Appointment[]>([])
+  const [shopRevision, setShopRevision] = useState(0)
 
   const notify = (message: string) => {
     setToast(message)
@@ -225,6 +221,12 @@ export default function App() {
 
   useEffect(() => {
     setDayLabel(shopDayLabel())
+    const params = new URLSearchParams(window.location.search)
+    const aba = params.get('aba')
+    if (aba === 'inicio' || aba === 'valores' || aba === 'agenda' || aba === 'pets' || aba === 'conta') {
+      setActiveTab(aba)
+    }
+    if (params.get('marcar') === '1') setBookingOpen(true)
     void lojaApi<{ user: User }>('/api/conta/eu')
       .then(async (body) => {
         setUser(body.user)
@@ -240,12 +242,10 @@ export default function App() {
   }
 
   async function refresh() {
-    if (!user) return
+    setShopRevision((value) => value + 1)
+    if (!user || user.role !== 'client') return
     await loadShop(user)
   }
-
-  const upcoming = nextCare(appointments)
-  const firstPet = pets[0]
 
   return (
     <div className="min-h-screen bg-[#f7f5ef] text-[#24362f]">
@@ -256,58 +256,25 @@ export default function App() {
         </div>
       )}
 
-      <header className="topbar">
-        <button className="brand" onClick={() => setActiveTab('inicio')} aria-label="Ir para o início">
-          <img className="brand-logo" src="/assets/bicho-chique-logo.png" alt="Bicho Chique Estética Animal" />
-        </button>
-        <nav className="desktop-nav" aria-label="Navegação principal">
-          {(
-            [
-              ['Início', 'inicio'],
-              ['Agenda', 'agenda'],
-              ['Meus pets', 'pets'],
-            ] as const
-          ).map(([label, tab]) => (
-            <button key={tab} onClick={() => setActiveTab(tab)} className={activeTab === tab ? 'active' : ''}>
-              {label}
-            </button>
-          ))}
-        </nav>
-        <div className="header-actions">
-          {user?.role === 'admin' && (
-            <a className="reservation-access" href="/painel">
-              Administração
-            </a>
-          )}
-          {user ? (
-            <button
-              className="reservation-access"
-              onClick={() => {
-                void lojaApi('/api/conta/sair', { method: 'POST' }).then(() => {
-                  setUser(null)
-                  setPets([])
-                  setAppointments([])
-                  setServices([])
-                  setActiveTab('inicio')
-                })
-              }}
-            >
-              Sair
-            </button>
-          ) : (
-            <button className="reservation-access" onClick={() => setActiveTab('conta')}>
-              Entrar
-            </button>
-          )}
-          <button
-            className="reservation-access"
-            onClick={() => setActiveTab(user?.role === 'client' ? 'agenda' : 'conta')}
-          >
-            <Icon name="shield" size={17} />
-            <span>Consultar reserva</span>
-          </button>
-        </div>
-      </header>
+      <SiteHeader
+        current={activeTab}
+        onNavigate={setActiveTab}
+        onAccount={() => setActiveTab('conta')}
+        onReserve={() => setActiveTab(user?.role === 'client' ? 'agenda' : 'conta')}
+        onBook={openBooking}
+        onLogout={() => {
+          void lojaApi('/api/conta/sair', { method: 'POST' }).then(() => {
+            setUser(null)
+            setPets([])
+            setAppointments([])
+            setServices([])
+            setActiveTab('inicio')
+            setChatOpen(false)
+          })
+        }}
+        user={user}
+        ready={ready}
+      />
 
       <main>
         {activeTab === 'inicio' && (
@@ -317,9 +284,13 @@ export default function App() {
                 <p className="eyebrow">{dayLabel}</p>
                 <h1>Cuidado no tempo do seu pet.</h1>
                 <p>
-                  {user
-                    ? `Olá, ${user.name.split(' ')[0]}. Seus horários ficam nesta conta.`
-                    : 'Entre na sua conta para marcar o horário.'}
+                  {!ready
+                    ? 'Carregando a conta…'
+                    : user?.role === 'admin'
+                      ? 'Olá. A operação dos horários fica na Agenda da loja.'
+                      : user
+                        ? `Olá, ${user.name.split(' ')[0]}. Seus horários ficam nesta conta.`
+                        : 'Entre na sua conta para marcar o horário.'}
                 </p>
               </div>
               <button className="primary-button desktop-only" onClick={openBooking}>
@@ -327,120 +298,60 @@ export default function App() {
               </button>
             </section>
 
-            <section className="appointment-card">
-              <div className="appointment-main">
-                <div className="appointment-label">
-                  <span></span> Próximo cuidado
-                </div>
-                <div className="appointment-content">
-                  <img src={lunaPhoto} alt="Cachorro pequeno, ilustração da vitrine" />
-                  <div className="appointment-copy">
-                    {upcoming ? (
-                      <>
-                        <div className="date-chip">
-                          <strong>{new Date(upcoming.startsAt).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit' })}</strong>
-                          <span>
-                            {new Date(upcoming.startsAt)
-                              .toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', month: 'short' })
-                              .replace('.', '')
-                              .toUpperCase()}
-                          </span>
-                        </div>
-                        <div>
-                          <h2>
-                            {upcoming.service.name} de {upcoming.pet.name}
-                          </h2>
-                          <p>
-                            <Icon name="clock" size={17} /> {formatShop(upcoming.startsAt)} · {upcoming.service.durationMinutes} min · {upcoming.status}
-                          </p>
-                        </div>
-                      </>
-                    ) : (
-                      <div>
-                        <h2>{ready ? 'Nenhum cuidado marcado' : 'Carregando…'}</h2>
-                        <p>O horário escolhido precisa caber inteiro no expediente da loja.</p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-                <div className="appointment-footer">
-                  <button onClick={() => setActiveTab(user?.role === 'client' ? 'agenda' : 'conta')}>
-                    {upcoming ? 'Ver na agenda' : 'Marcar horário'} <Icon name="arrow" size={17} />
-                  </button>
-                </div>
+            <section className="section-card care-card">
+              <p className="eyebrow">Antes de marcar</p>
+              <h2>Serviços e valores</h2>
+              <p>A agenda fica na aba Agenda. Aqui você consulta o catálogo 2026 e o valor de cada porte.</p>
+              <div className="loja-acoes">
+                <button className="primary-button" type="button" onClick={() => setActiveTab('valores')}>
+                  Consultar a tabela
+                </button>
+                <a className="secondary-button" href="/loja">
+                  Ver a loja
+                </a>
               </div>
-              <aside className="exclusive-note">
-                <Icon name="sparkle" size={26} />
-                <div>
-                  <strong>Um atendimento por vez.</strong>
-                  <p>A capacidade da loja define quantos horários podem ocupar o mesmo intervalo.</p>
-                </div>
-              </aside>
             </section>
 
-            <div className="content-grid">
-              <section className="section-card care-card">
-                <div className="section-heading">
-                  <div>
-                    <p className="eyebrow">No horário marcado</p>
-                    <h2>O que a agenda guarda</h2>
-                  </div>
-                  {upcoming && (
-                    <span className="duration">
-                      <Icon name="clock" size={16} /> {upcoming.service.durationMinutes} min
-                    </span>
-                  )}
-                </div>
-                <p>
-                  {upcoming
-                    ? `${upcoming.pet.name} começa às ${formatShop(upcoming.startsAt)}. O fim do horário inclui a duração do serviço.`
-                    : 'Depois de entrar, escolha o pet, o serviço e o minuto. A loja recusa o horário que não termina dentro do expediente.'}
-                </p>
-              </section>
-
-              <section className="section-card pet-card">
-                <div className="pet-photo">
-                  <img src={carePhoto} alt="Cachorro enrolado em uma toalha, ilustração da vitrine" />
-                  <span>{firstPet ? 'Ficha da conta' : 'Sem pet ainda'}</span>
-                </div>
-                <div className="pet-info">
-                  <div className="pet-title">
-                    <div>
-                      <p className="eyebrow">Meu pet</p>
-                      <h2>{firstPet ? firstPet.name : 'Cadastre o pet'}</h2>
-                    </div>
-                    {firstPet && (
-                      <span>
-                        {firstPet.species} • {firstPet.breed} • {firstPet.size}
-                      </span>
-                    )}
-                  </div>
-                  <button onClick={() => setActiveTab(user ? 'pets' : 'conta')}>
-                    {firstPet ? 'Ver ficha' : 'Entrar para cadastrar'} <Icon name="arrow" size={17} />
-                  </button>
-                </div>
-              </section>
-            </div>
+            <DayAgenda revision={shopRevision} />
 
             <section className="reassurance">
               <div className="reassurance-icon">
                 <Icon name="message" size={25} />
               </div>
               <div>
-                <p className="eyebrow">Conversa de demonstração</p>
-                <h2>Falar com a equipe</h2>
-                <p>O botão abre uma conversa visual. A mensagem não é enviada à loja.</p>
+                <p className="eyebrow">Dúvida</p>
+                <h2>Falar com a loja</h2>
+                <p>
+                  {!ready
+                    ? 'Carregando a conta…'
+                    : user?.role === 'client'
+                      ? 'A resposta fica nesta conta.'
+                      : user?.role === 'admin'
+                        ? 'As conversas abrem na administração.'
+                        : 'Sem conta, informe nome e telefone. A loja responde no WhatsApp.'}
+                </p>
               </div>
-              <button onClick={() => setChatOpen(true)}>
-                Abrir a demonstração <Icon name="arrow" size={17} />
-              </button>
+              {!ready ? (
+                <span className="account-muted">Carregando a conta…</span>
+              ) : user?.role === 'admin' ? (
+                <a href="/painel/conversas">
+                  Ver as conversas <Icon name="arrow" size={17} />
+                </a>
+              ) : (
+                <button onClick={() => setChatOpen(true)}>
+                  {user ? 'Falar com a loja' : 'Deixar nome e telefone'} <Icon name="arrow" size={17} />
+                </button>
+              )}
             </section>
           </>
         )}
 
+        {activeTab === 'valores' && <CatalogView onBook={openBooking} />}
         {activeTab === 'agenda' && (
           <AgendaView
+            ready={ready}
             user={user}
+            shopRevision={shopRevision}
             appointments={appointments}
             onNeedAccount={() => setActiveTab('conta')}
             onBook={openBooking}
@@ -461,7 +372,9 @@ export default function App() {
           <PetView
             user={user}
             pets={pets}
+            appointments={appointments}
             onNeedAccount={() => setActiveTab('conta')}
+            onChanged={refresh}
             onCreate={async (event) => {
               event.preventDefault()
               setError('')
@@ -475,6 +388,7 @@ export default function App() {
                     species: String(data.get('species') ?? ''),
                     breed: String(data.get('breed') ?? ''),
                     size: String(data.get('size') ?? ''),
+                    coat: String(data.get('coat') ?? ''),
                   }),
                 })
                 form.reset()
@@ -490,6 +404,7 @@ export default function App() {
         {activeTab === 'conta' && (
           <AccountView
             user={user}
+            onPets={() => setActiveTab('pets')}
             onUser={async (next) => {
               setUser(next)
               await loadShop(next)
@@ -500,32 +415,18 @@ export default function App() {
         )}
       </main>
 
-      <button className="chat-fab" onClick={() => setChatOpen(true)} aria-label="Abrir a conversa de demonstração">
-        <Icon name="message" size={23} />
-        <span>Demonstração</span>
-      </button>
-
-      <nav className="mobile-nav" aria-label="Navegação mobile">
-        <button className={activeTab === 'inicio' ? 'active' : ''} onClick={() => setActiveTab('inicio')}>
-          <Icon name="home" />
-          <span>Início</span>
+      {ready && user?.role === 'client' ? (
+        <button className="chat-fab" onClick={() => setChatOpen(true)} aria-label="Falar com a loja">
+          <Icon name="message" size={23} />
+          <span>Falar com a loja</span>
         </button>
-        <button className={activeTab === 'agenda' ? 'active' : ''} onClick={() => setActiveTab('agenda')}>
-          <Icon name="calendar" />
-          <span>Agenda</span>
+      ) : null}
+      {ready && !user ? (
+        <button className="chat-fab" onClick={() => setChatOpen(true)} aria-label="Deixar nome e telefone">
+          <Icon name="message" size={23} />
+          <span>Falar com a loja</span>
         </button>
-        <button className="book-mobile" onClick={openBooking} aria-label="Novo agendamento">
-          <Icon name="plus" size={25} />
-        </button>
-        <button className={activeTab === 'pets' ? 'active' : ''} onClick={() => setActiveTab('pets')}>
-          <Icon name="paw" />
-          <span>Pets</span>
-        </button>
-        <button className={activeTab === 'conta' ? 'active' : ''} onClick={() => setActiveTab('conta')}>
-          <Icon name="user" />
-          <span>Conta</span>
-        </button>
-      </nav>
+      ) : null}
 
       {bookingOpen && (
         <BookingModal
@@ -550,20 +451,26 @@ export default function App() {
         />
       )}
 
-      {chatOpen && <ChatPanel onClose={() => setChatOpen(false)} />}
+      {chatOpen && user?.role !== 'admin' ? (
+        <ChatPanel user={user} onClose={() => setChatOpen(false)} />
+      ) : null}
     </div>
   )
 }
 
 function AgendaView({
+  ready,
   user,
+  shopRevision,
   appointments,
   onNeedAccount,
   onBook,
   onCancel,
   error,
 }: {
+  ready: boolean
   user: User | null
+  shopRevision: number
   appointments: Appointment[]
   onNeedAccount: () => void
   onBook: () => void
@@ -578,15 +485,23 @@ function AgendaView({
           <h1>Agenda</h1>
           <p>Os horários marcados e confirmados ocupam a loja. Cancelar até 24 horas antes libera o intervalo.</p>
         </div>
-        <button className="primary-button" onClick={user?.role === 'client' ? onBook : onNeedAccount}>
-          Novo agendamento
-        </button>
+        {user?.role === 'admin' ? (
+          <a className="primary-button" href="/painel/agenda">
+            Agenda da loja
+          </a>
+        ) : (
+          <button className="primary-button" onClick={user?.role === 'client' ? onBook : onNeedAccount}>
+            Novo agendamento
+          </button>
+        )}
       </div>
+      <ShopCalendar revision={shopRevision} />
       {error && <p className="account-error">{error}</p>}
-      {!user && <p>Entre na conta para ver os horários.</p>}
+      {!ready && <p>Carregando a conta…</p>}
+      {ready && !user && <p>Entre na conta para marcar ou cancelar um horário seu.</p>}
       {user?.role === 'admin' && (
         <p>
-          Esta conta é da loja. A agenda completa está na <a href="/painel">administração</a>.
+          Esta conta é da loja. Os horários da operação ficam na <a href="/painel/agenda">Agenda da loja</a>.
         </p>
       )}
       {user?.role === 'client' && appointments.length === 0 && <p>Nenhum agendamento.</p>}
@@ -594,7 +509,8 @@ function AgendaView({
         {appointments.map((item) => (
           <div className="account-row" key={item.id}>
             <p>
-              {formatShop(item.startsAt)} · {item.pet.name} · {item.service.name} · {item.status}
+              {formatShop(item.startsAt)} · {item.pet.name} · {item.priceDetail || item.service.name}
+              {item.priceCents != null ? ` · ${formatBrl(item.priceCents)}` : ''} · {item.status}
             </p>
             {item.canCancel && (
               <button className="secondary-button" onClick={() => void onCancel(item.id)}>
@@ -611,16 +527,41 @@ function AgendaView({
 function PetView({
   user,
   pets,
+  appointments,
   onNeedAccount,
+  onChanged,
   onCreate,
   error,
 }: {
   user: User | null
   pets: Pet[]
+  appointments: Appointment[]
   onNeedAccount: () => void
+  onChanged: () => Promise<void>
   onCreate: (event: FormEvent<HTMLFormElement>) => Promise<void>
   error: string
 }) {
+  const [openId, setOpenId] = useState<string | null>(null)
+  const [photoVersion, setPhotoVersion] = useState<Record<string, number>>({})
+  const [photoError, setPhotoError] = useState('')
+  const openPet = pets.find((pet) => pet.id === openId) ?? null
+
+  async function uploadPhoto(petId: string, file: File | undefined) {
+    if (!file) return
+    setPhotoError('')
+    const body = new FormData()
+    body.set('foto', file)
+    try {
+      const response = await fetch(`/api/pets/${petId}/foto`, { method: 'POST', body, credentials: 'same-origin' })
+      const payload = (await response.json().catch(() => ({}))) as { error?: string }
+      if (!response.ok) throw new Error(payload.error ?? 'não foi possível enviar a foto')
+      setPhotoVersion((current) => ({ ...current, [petId]: Date.now() }))
+      await onChanged()
+    } catch (reason) {
+      setPhotoError(reason instanceof Error ? reason.message : 'não foi possível enviar a foto')
+    }
+  }
+
   if (!user) {
     return (
       <div className="inner-page">
@@ -649,24 +590,120 @@ function PetView({
       </div>
     )
   }
+  if (openPet) {
+    const history = appointments
+      .filter((item) => item.pet.id === openPet.id)
+      .sort((left, right) => new Date(right.startsAt).getTime() - new Date(left.startsAt).getTime())
+    return (
+      <div className="inner-page">
+        <div className="page-title">
+          <div>
+            <p className="eyebrow">Ficha do pet</p>
+            <h1>{openPet.name}</h1>
+            <p>
+              {openPet.species} · {openPet.breed} · {openPet.size}
+              {openPet.coat ? ` · pelagem ${openPet.coat}` : ''}
+            </p>
+          </div>
+          <button className="secondary-button" type="button" onClick={() => setOpenId(null)}>
+            Voltar
+          </button>
+        </div>
+        {photoError ? <p className="account-error">{photoError}</p> : null}
+        <article className="section-card pet-card">
+          <div className="pet-photo">
+            <PetPortrait pet={openPet} version={photoVersion[openPet.id] ?? 0} />
+            <span>Ficha da conta</span>
+          </div>
+          <div className="pet-info">
+            <div className="pet-title">
+              <div>
+                <p className="eyebrow">Meu pet</p>
+                <h2>{openPet.name}</h2>
+              </div>
+              <span>
+                {openPet.species} • {openPet.breed} • {openPet.size}
+              </span>
+            </div>
+            <label className="secondary-button pet-photo-action">
+              {openPet.hasPhoto ? 'Trocar foto' : 'Colocar foto'}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0]
+                  event.currentTarget.value = ''
+                  void uploadPhoto(openPet.id, file)
+                }}
+              />
+            </label>
+          </div>
+        </article>
+        <section className="section-card">
+          <h2>Histórico</h2>
+          {history.length === 0 ? <p>Nenhum agendamento deste pet.</p> : null}
+          {history.map((item) => (
+            <p key={item.id}>
+              {formatShop(item.startsAt)} · {item.service.name} · {item.service.durationMinutes} min
+              {item.priceDetail ? ` · ${item.priceDetail}` : ''}
+              {item.priceCents != null ? ` · ${formatBrl(item.priceCents)}` : ''} · {item.status}
+            </p>
+          ))}
+        </section>
+      </div>
+    )
+  }
   return (
     <div className="inner-page">
       <div className="page-title">
         <div>
           <p className="eyebrow">Ficha</p>
           <h1>Meus pets</h1>
-          <p>Nome, espécie, raça e porte. A raça é o texto que você informar.</p>
+          <p>Cada card abre a ficha, com a foto e o histórico de horários e serviços.</p>
         </div>
       </div>
       {error && <p className="account-error">{error}</p>}
-      {pets.map((pet) => (
-        <section className="section-card" key={pet.id}>
-          <h2>{pet.name}</h2>
-          <p>
-            {pet.species} · {pet.breed} · {pet.size}
-          </p>
-        </section>
-      ))}
+      {photoError ? <p className="account-error">{photoError}</p> : null}
+      {pets.length === 0 ? <p>Nenhum pet ainda.</p> : null}
+      <div className="pet-list">
+        {pets.map((pet) => (
+          <article className="section-card pet-card" key={pet.id}>
+            <button className="pet-photo pet-open" type="button" onClick={() => setOpenId(pet.id)}>
+              <PetPortrait pet={pet} version={photoVersion[pet.id] ?? 0} />
+              <span>Ficha da conta</span>
+            </button>
+            <div className="pet-info">
+              <button className="pet-title pet-open" type="button" onClick={() => setOpenId(pet.id)}>
+                <div>
+                  <p className="eyebrow">Meu pet</p>
+                  <h2>{pet.name}</h2>
+                </div>
+                <span>
+                  {pet.species} • {pet.breed} • {pet.size}
+                  {pet.coat ? ` • ${pet.coat}` : ''}
+                </span>
+              </button>
+              <div className="pet-card-actions">
+                <label className="secondary-button pet-photo-action">
+                  {pet.hasPhoto ? 'Trocar foto' : 'Colocar foto'}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(event) => {
+                      const file = event.currentTarget.files?.[0]
+                      event.currentTarget.value = ''
+                      void uploadPhoto(pet.id, file)
+                    }}
+                  />
+                </label>
+                <button type="button" onClick={() => setOpenId(pet.id)}>
+                  Abrir ficha <Icon name="arrow" size={17} />
+                </button>
+              </div>
+            </div>
+          </article>
+        ))}
+      </div>
       <form className="account-card" onSubmit={(event) => void onCreate(event)}>
         <h2>Novo pet</h2>
         <div className="account-grid">
@@ -685,9 +722,19 @@ function PetView({
           <label>
             Porte
             <select name="size" defaultValue="pequeno">
+              <option value="micro">micro</option>
               <option value="pequeno">pequeno</option>
-              <option value="medio">medio</option>
+              <option value="medio">médio</option>
               <option value="grande">grande</option>
+              <option value="xg">XG</option>
+            </select>
+          </label>
+          <label>
+            Pelagem
+            <select name="coat" defaultValue="curta">
+              <option value="curta">curta</option>
+              <option value="media">média</option>
+              <option value="longa">longa</option>
             </select>
           </label>
         </div>
@@ -699,7 +746,22 @@ function PetView({
   )
 }
 
-function AccountView({ user, onUser }: { user: User | null; onUser: (user: User) => Promise<void> }) {
+function PetPortrait({ pet, version }: { pet: Pet; version: number }) {
+  if (!pet.hasPhoto) {
+    return <strong className="pet-photo-empty">{pet.name.slice(0, 1).toUpperCase()}</strong>
+  }
+  return <img src={`/api/pets/${pet.id}/foto?v=${version}`} alt="" />
+}
+
+function AccountView({
+  user,
+  onUser,
+  onPets,
+}: {
+  user: User | null
+  onUser: (user: User) => Promise<void>
+  onPets: () => void
+}) {
   const [mode, setMode] = useState<'entrar' | 'cadastrar'>('entrar')
   const [error, setError] = useState('')
 
@@ -745,6 +807,11 @@ function AccountView({ user, onUser }: { user: User | null; onUser: (user: User)
             Abrir a administração
           </a>
         )}
+        {user.role === 'client' ? (
+          <button className="primary-button phone-only" type="button" onClick={onPets}>
+            Meus pets
+          </button>
+        ) : null}
       </div>
     )
   }
@@ -828,6 +895,16 @@ function BookingModal({
   onBooked: () => Promise<void>
 }) {
   const [error, setError] = useState('')
+  const [petId, setPetId] = useState('')
+  const [coat, setCoat] = useState<Pelagem | null>(null)
+  const [selected, setSelected] = useState<string[]>([])
+  const pet = pets.find((item) => item.id === petId) ?? null
+  const porte = pet && isPorte(pet.size) ? pet.size : null
+  function choosePet(id: string) {
+    setPetId(id)
+    const next = pets.find((item) => item.id === id)
+    setCoat(next?.coat && isPelagem(next.coat) ? next.coat : null)
+  }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -837,8 +914,9 @@ function BookingModal({
       await lojaApi('/api/agendamentos', {
         method: 'POST',
         body: JSON.stringify({
-          petId: String(data.get('petId') ?? ''),
-          serviceId: String(data.get('serviceId') ?? ''),
+          petId,
+          serviceKeys: selected,
+          coat: coat ?? undefined,
           startsAt: shopInstant(String(data.get('startsAt') ?? '')),
         }),
       })
@@ -849,6 +927,7 @@ function BookingModal({
   }
 
   return (
+    <>
     <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <div className="modal">
         <button className="modal-close" onClick={onClose} aria-label="Fechar">
@@ -868,8 +947,8 @@ function BookingModal({
           <div className="step-content">
             <h2>A marcação é da conta do cliente</h2>
             <p>A loja confirma, remarca e cancela na administração.</p>
-            <a className="primary-button" href="/painel">
-              Abrir a administração
+            <a className="primary-button" href="/painel/agenda">
+              Agenda da loja
             </a>
           </div>
         )}
@@ -882,40 +961,36 @@ function BookingModal({
           </div>
         )}
         {user?.role === 'client' && pets.length > 0 && (
-          <form className="step-content account-card" onSubmit={(event) => void onSubmit(event)}>
+          <form className="step-content booking-form" onSubmit={(event) => void onSubmit(event)}>
             <h2>Escolha pet, serviço e minuto</h2>
             <p>O relógio é o da loja, em São Paulo. O serviço precisa terminar dentro de um turno.</p>
-            {error && <p className="account-error">{error}</p>}
             <label>
               Pet
-              <select name="petId" required defaultValue="">
+              <select name="petId" required value={petId} onChange={(event) => choosePet(event.target.value)}>
                 <option value="" disabled>
                   escolha
                 </option>
-                {pets.map((pet) => (
-                  <option key={pet.id} value={pet.id}>
-                    {pet.name}
+                {pets.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
                   </option>
                 ))}
               </select>
             </label>
-            <label>
-              Serviço
-              <select name="serviceId" required defaultValue="">
-                <option value="" disabled>
-                  escolha
-                </option>
-                {services.map((service) => (
-                  <option key={service.id} value={service.id}>
-                    {service.name} · {service.durationMinutes} min
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Horário da loja
-              <input name="startsAt" type="datetime-local" required min={`${todayInShop()}T00:00`} />
-            </label>
+            {porte ? (
+              <ServiceQuote
+                porte={porte}
+                coat={coat}
+                selected={selected}
+                onCoat={setCoat}
+                onToggle={(key) =>
+                  setSelected((current) =>
+                    current.includes(key) ? current.filter((item) => item !== key) : [...current, key],
+                  )
+                }
+              />
+            ) : null}
+            <ShopWhen />
             <button className="primary-button" type="submit">
               Confirmar agendamento
             </button>
@@ -923,17 +998,51 @@ function BookingModal({
         )}
       </div>
     </div>
+    {error ? (
+      <NoticeDialog title="Não foi possível marcar" message={error} onClose={() => setError('')} />
+    ) : null}
+    </>
   )
 }
 
-function ChatPanel({ onClose }: { onClose: () => void }) {
-  const [messages, setMessages] = useState<string[]>([])
+function ChatPanel({ user, onClose }: { user: User | null; onClose: () => void }) {
+  const [messages, setMessages] = useState<{ id: string; sender: 'cliente' | 'loja'; body: string }[]>([])
+  const [known, setKnown] = useState(Boolean(user))
   const [input, setInput] = useState('')
-  const send = (text: string) => {
-    if (!text.trim()) return
-    setMessages([...messages, text])
+  const [error, setError] = useState('')
+
+  async function load() {
+    const body = await lojaApi<{
+      conversation: { messages: { id: string; sender: 'cliente' | 'loja'; body: string }[] } | null
+    }>('/api/conversas')
+    if (body.conversation) {
+      setMessages(body.conversation.messages)
+      setKnown(true)
+    }
+  }
+
+  useEffect(() => {
+    void load().catch((reason: unknown) => {
+      setError(reason instanceof Error ? reason.message : 'não foi possível abrir a conversa')
+    })
+    if (!user) return
+    const timer = window.setInterval(() => {
+      void load().catch(() => undefined)
+    }, 15000)
+    return () => window.clearInterval(timer)
+  }, [user])
+
+  async function send(payload: { body: string; name?: string; phone?: string }) {
+    if (!payload.body.trim()) return
+    setError('')
+    const result = await lojaApi<{
+      conversation: { messages: { id: string; sender: 'cliente' | 'loja'; body: string }[] }
+    }>('/api/conversas', { method: 'POST', body: JSON.stringify(payload) })
+    setMessages(result.conversation.messages)
+    setKnown(true)
     setInput('')
   }
+
   return (
     <div className="chat-panel">
       <div className="chat-header">
@@ -943,37 +1052,80 @@ function ChatPanel({ onClose }: { onClose: () => void }) {
         </div>
         <div>
           <strong>Equipe Bicho Chique</strong>
-          <small>Demonstração. A mensagem não é enviada.</small>
+          <small>{user ? 'A resposta fica nesta conta.' : 'A loja responde no WhatsApp.'}</small>
         </div>
         <button onClick={onClose} aria-label="Fechar conversa">
           <Icon name="close" />
         </button>
       </div>
       <div className="chat-body">
-        <div className="bot-message">Esta conversa fica só nesta tela.</div>
-        {messages.map((message, index) => (
-          <div className="user-message" key={`${message}-${index}`}>
-            {message}
-          </div>
-        ))}
+        {error ? <p className="account-error">{error}</p> : null}
+        {!user && !known ? (
+          <form
+            className="chat-form"
+            onSubmit={(event) => {
+              event.preventDefault()
+              const data = new FormData(event.currentTarget)
+              void send({
+                name: String(data.get('name') ?? ''),
+                phone: String(data.get('phone') ?? ''),
+                body: String(data.get('body') ?? ''),
+              }).catch((reason: unknown) => {
+                setError(reason instanceof Error ? reason.message : 'não foi possível enviar')
+              })
+            }}
+          >
+            <p className="bot-message">Informe seu nome e telefone. A resposta chega no WhatsApp.</p>
+            <label>
+              Nome
+              <input name="name" autoComplete="name" required />
+            </label>
+            <label>
+              Telefone
+              <input name="phone" autoComplete="tel" inputMode="tel" required />
+            </label>
+            <label>
+              Mensagem
+              <textarea name="body" required rows={3} />
+            </label>
+            <button className="primary-button" type="submit">
+              Enviar
+            </button>
+          </form>
+        ) : (
+          <>
+            <div className="bot-message">
+              {user ? 'Escreva sua dúvida. A loja responde nesta conversa.' : 'Mensagem recebida. A loja responde no WhatsApp.'}
+            </div>
+            {messages.map((message) => (
+              <div className={message.sender === 'cliente' ? 'user-message' : 'bot-message'} key={message.id}>
+                {message.body}
+              </div>
+            ))}
+          </>
+        )}
       </div>
-      <form
-        className="chat-input"
-        onSubmit={(event) => {
-          event.preventDefault()
-          send(input)
-        }}
-      >
-        <input
-          value={input}
-          onChange={(event) => setInput(event.target.value)}
-          placeholder="Escreva uma mensagem de demonstração"
-          aria-label="Mensagem"
-        />
-        <button aria-label="Enviar">
-          <Icon name="send" size={19} />
-        </button>
-      </form>
+      {user || known ? (
+        <form
+          className="chat-input"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void send({ body: input }).catch((reason: unknown) => {
+              setError(reason instanceof Error ? reason.message : 'não foi possível enviar')
+            })
+          }}
+        >
+          <input
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+            placeholder="Escreva sua mensagem"
+            aria-label="Mensagem"
+          />
+          <button aria-label="Enviar" type="submit">
+            <Icon name="send" size={19} />
+          </button>
+        </form>
+      ) : null}
     </div>
   )
 }

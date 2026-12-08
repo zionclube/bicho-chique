@@ -1,0 +1,11 @@
+ALTER TYPE pet_size ADD VALUE IF NOT EXISTS 'micro';
+ALTER TYPE pet_size ADD VALUE IF NOT EXISTS 'xg';
+ALTER TABLE pets ADD COLUMN IF NOT EXISTS coat text;
+ALTER TABLE pets DROP CONSTRAINT IF EXISTS pets_coat_check;
+ALTER TABLE pets ADD CONSTRAINT pets_coat_check CHECK (coat IS NULL OR coat IN ('curta', 'media', 'longa'));
+ALTER TABLE services ADD COLUMN IF NOT EXISTS catalog_key text;
+CREATE UNIQUE INDEX IF NOT EXISTS services_catalog_key_unique ON services (catalog_key);
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS price_cents integer;
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS price_detail text;
+ALTER TABLE appointments DROP CONSTRAINT IF EXISTS appointments_price_non_negative;
+ALTER TABLE appointments ADD CONSTRAINT appointments_price_non_negative CHECK (price_cents IS NULL OR price_cents >= 0);

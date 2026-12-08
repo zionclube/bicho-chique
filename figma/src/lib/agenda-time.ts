@@ -91,8 +91,8 @@ export function agendaWindow(view: 'dia' | 'semana' | 'mes', date: string) {
   if (view === 'semana') {
     const weekday = saoPauloParts(new Date(`${date}T12:00:00-03:00`)).weekday
     if (!weekday) return null
-    const monday = addCalendarDays(date, 1 - weekday)
-    return { start: saoPauloMidnight(monday), end: saoPauloMidnight(addCalendarDays(monday, 7)) }
+    const sunday = addCalendarDays(date, -(weekday % 7))
+    return { start: saoPauloMidnight(sunday), end: saoPauloMidnight(addCalendarDays(sunday, 7)) }
   }
   if (view === 'mes') {
     const [year, month] = date.split('-').map(Number)

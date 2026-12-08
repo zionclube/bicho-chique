@@ -46,10 +46,11 @@ const nextConfig: NextConfig = {
   // so the Payload `/admin` panel renders blank in the preview iframe.
   // Dev-only - ignored by `next build`.
   //
-  allowedDevOrigins: makePublicPreviewOrigin ? [makePublicPreviewOrigin] : [],
+  allowedDevOrigins: ['127.0.0.1', ...(makePublicPreviewOrigin ? [makePublicPreviewOrigin] : [])],
   // Prerender source maps add ~100 MB per static build worker
   enablePrerenderSourceMaps: false,
   experimental: {
+    globalNotFound: true,
     // Caps static build workers (~250-380 MB each) to lower `next build` peak memory
     cpus: 2,
     // Payload Admin uses Next Server Actions. In the Make preview proxy, the

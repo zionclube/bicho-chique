@@ -1,6 +1,7 @@
 import { and, asc, count, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { getDb } from '../db/client'
+import { ensureCatalogServices } from './services'
 import {
   appointments,
   blockedIntervals,
@@ -11,6 +12,7 @@ import {
   users,
 } from '../db/schema'
 import { listAppointments } from './agenda'
+import { checkExpedientes, expandExpedientes, groupShifts, issueMessage, type ExpedienteInput } from './expediente'
 import { decryptCpf } from './cpf-crypto'
 import { formatCpf } from './cpf'
 import { listPets } from './pets'
@@ -173,6 +175,7 @@ function toService(row: typeof services.$inferSelect) {
 }
 
 export async function listServices() {
+  await ensureCatalogServices()
   const rows = await getDb().select().from(services).orderBy(asc(services.name))
   return rows.map(toService)
 }
@@ -325,16 +328,17 @@ export async function updateSettings(input: unknown) {
   return { capacity: row.capacity, bufferMinutes: row.bufferMinutes }
 }
 
-const shiftSchema = z.object({
-  weekday: z.number().int().min(1, 'dia inválido').max(7, 'dia inválido'),
-  startsAt: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'horário inválido'),
-  endsAt: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'horário inválido'),
+const expedienteSchema = z.object({
+  expedientes: z.array(
+    z.object({
+      firstStarts: z.string(),
+      firstEnds: z.string(),
+      secondStarts: z.string(),
+      secondEnds: z.string(),
+      weekdays: z.array(z.number().int()),
+    }),
+  ),
 })
-
-function minutes(value: string) {
-  const [hour, minute] = value.split(':').map(Number)
-  return hour * 60 + minute
-}
 
 export async function getOpeningHours() {
   const rows = await getDb().select().from(openingHours).orderBy(asc(openingHours.weekday), asc(openingHours.startsAt))
@@ -345,36 +349,25 @@ export async function getOpeningHours() {
   }))
 }
 
-export async function replaceOpeningHours(input: unknown) {
-  const parsed = z.object({ shifts: z.array(shiftSchema) }).safeParse(input)
+export async function getExpedientes() {
+  return groupShifts(await getOpeningHours())
+}
+
+export async function replaceExpedientes(input: unknown) {
+  const parsed = expedienteSchema.safeParse(input)
   if (!parsed.success) throw new AdminError(firstIssue(parsed.error), 400)
-  const shifts = parsed.data.shifts.map((shift) => ({
+  const expedientes: ExpedienteInput[] = parsed.data.expedientes
+  const issue = checkExpedientes(expedientes)
+  if (issue) throw new AdminError(issueMessage(issue), 400)
+  const shifts = expandExpedientes(expedientes).map((shift) => ({
     weekday: shift.weekday,
     startsAt: `${shift.startsAt}:00`,
     endsAt: `${shift.endsAt}:00`,
   }))
-  for (const shift of shifts) {
-    if (minutes(shift.startsAt) >= minutes(shift.endsAt)) {
-      throw new AdminError('o turno precisa terminar depois de começar', 400)
-    }
-  }
-  for (let index = 0; index < shifts.length; index += 1) {
-    for (let other = index + 1; other < shifts.length; other += 1) {
-      const left = shifts[index]
-      const right = shifts[other]
-      if (
-        left.weekday === right.weekday &&
-        minutes(left.startsAt) < minutes(right.endsAt) &&
-        minutes(right.startsAt) < minutes(left.endsAt)
-      ) {
-        throw new AdminError('os turnos do mesmo dia se sobrepõem', 400)
-      }
-    }
-  }
 
   await getDb().transaction(async (tx) => {
     await tx.delete(openingHours)
     if (shifts.length > 0) await tx.insert(openingHours).values(shifts)
   })
-  return getOpeningHours()
+  return getExpedientes()
 }
